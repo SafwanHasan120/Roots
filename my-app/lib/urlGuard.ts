@@ -36,8 +36,12 @@ function isPrivateIPv4(ip: string): boolean {
   if (isInRange(ip, '192.168.0.0', '192.168.255.255')) return true;
   // 127.0.0.0/8 (loopback)
   if (isInRange(ip, '127.0.0.0', '127.255.255.255')) return true;
-  // 169.254.0.0/16 (link-local)
+  // 169.254.0.0/16 (link-local, includes the cloud metadata address)
   if (isInRange(ip, '169.254.0.0', '169.254.255.255')) return true;
+  // 0.0.0.0/8 ("this network"; 0.0.0.0 reaches localhost on many stacks)
+  if (isInRange(ip, '0.0.0.0', '0.255.255.255')) return true;
+  // 100.64.0.0/10 (carrier-grade NAT)
+  if (isInRange(ip, '100.64.0.0', '100.127.255.255')) return true;
 
   return false;
 }
@@ -45,8 +49,12 @@ function isPrivateIPv4(ip: string): boolean {
 function isPrivateIPv6(ip: string): boolean {
   const normalizedIp = ip.toLowerCase();
 
-  // Check for loopback
-  if (normalizedIp === '::1') return true;
+  // Check for loopback / unspecified
+  if (normalizedIp === '::1' || normalizedIp === '::') return true;
+
+  // IPv4-mapped (::ffff:a.b.c.d): judge by the embedded IPv4 address
+  const mapped = normalizedIp.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+  if (mapped) return isPrivateIPv4(mapped[1]);
 
   // Check for link-local (fe80::/10)
   if (normalizedIp.startsWith('fe80:')) return true;

@@ -186,6 +186,8 @@ export function normalizeAppUrl(url: string): string {
   if (!url) return '';
   try {
     const parsed = new URL(url);
+    // Only web links are listings. javascript:/data:/file: would flow into hrefs and public feeds.
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
     // lowercase host, strip utm_*/gh_src/ref/source query params, trailing slash
     parsed.hostname = parsed.hostname.toLowerCase();
     const params = new URLSearchParams(parsed.search);

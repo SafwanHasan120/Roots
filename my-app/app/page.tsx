@@ -1,5 +1,7 @@
 import { queryRecent } from '@/lib/listingsRepo';
 import HomeContent from '@/components/HomeContent';
+import JsonLd from '@/components/JsonLd';
+import { toPublicListing, siteUrl } from '@/lib/agentFeed';
 import type { Internship } from '@/lib/types';
 
 // queryRecent is already newest-first, so the first copy of an apply URL is
@@ -39,5 +41,22 @@ export default async function Home() {
   const all = await queryRecent();
   const internships = dedupeNewest(all);
 
-  return <HomeContent internships={internships} />;
+  // The full set is in /sitemap.xml and /api/internships; the JSON-LD carries the newest slice.
+  const itemList = {
+    '@context': 'https://schema.org',
+    '@type': 'ItemList',
+    name: 'Summer 2027 internships',
+    url: siteUrl(),
+    itemListElement: internships.slice(0, 200).map((row, i) => {
+      const l = toPublicListing(row);
+      return { '@type': 'ListItem', position: i + 1, url: l.url, name: `${l.role} at ${l.company}` };
+    }),
+  };
+
+  return (
+    <>
+      <JsonLd data={itemList} />
+      <HomeContent internships={internships} />
+    </>
+  );
 }

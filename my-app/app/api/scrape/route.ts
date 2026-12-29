@@ -31,7 +31,7 @@ export async function GET(request: NextRequest) {
       // glance rather than looking like a code bug.
       console.error('AWS credential failure on read path:', err);
       return NextResponse.json(
-        { error: 'Listing store unavailable: credentials rejected', internships: [], total: 0 },
+        { error: 'Listings temporarily unavailable', internships: [], total: 0 },
         { status: 503, headers }
       );
     }

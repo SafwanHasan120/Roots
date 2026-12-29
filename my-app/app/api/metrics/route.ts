@@ -5,6 +5,7 @@ import { queryRecent } from '@/lib/listingsRepo';
 import { repoSlug } from '@/lib/scraper';
 import { MetricsCollector, checkAlerts } from '@/lib/metrics';
 import { getOpsHealth } from '@/lib/opsHealth';
+import { secretMatches } from '@/lib/secretCompare';
 import sourcesData from '@/lib/sources.json';
 
 export const revalidate = 3600;
@@ -29,7 +30,7 @@ export async function GET(request: NextRequest) {
   }
 
   const provided = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
-  if (provided !== expected) {
+  if (!secretMatches(provided, expected)) {
     return NextResponse.json(
       { success: false, error: 'Unauthorized' },
       { status: 401, headers: { 'Cache-Control': 'no-store' } }
@@ -117,9 +118,9 @@ export async function GET(request: NextRequest) {
       }
     );
   } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error);
+    console.error('metrics failed:', error);
     return NextResponse.json(
-      { success: false, error: msg, duration: Date.now() - startTime },
+      { success: false, error: 'Metrics unavailable', duration: Date.now() - startTime },
       { status: 500, headers: { 'Cache-Control': 'no-store' } }
     );
   }

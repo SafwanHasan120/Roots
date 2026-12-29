@@ -32,7 +32,7 @@ export default function HomeContent({ internships }: HomeContentProps) {
   return (
     <main className="mx-auto w-full max-w-7xl px-5 pb-24 sm:px-8 lg:px-12">
       <div className="mt-16 mb-12">
-        <p className="text-lg font-medium text-gray-700">Summer 2027 internships, curated and searchable.</p>
+        <h1 className="text-lg font-medium text-gray-700">Summer 2027 internships, curated and searchable.</h1>
       </div>
 
       {/* View tabs */}
@@ -66,6 +66,13 @@ export default function HomeContent({ internships }: HomeContentProps) {
       </div>
 
       <InternshipTable internships={displayedInternships} showFavorites onlyFavorites={view === 'favorites'} />
+
+      {/* Plain links so crawlers and agents can reach every listing, not just the rendered page. */}
+      <nav aria-label="Machine-readable data" className="mt-16 text-xs text-gray-500">
+        For agents and developers: <a href="/api/internships">JSON API</a> · <a href="/openapi.json">OpenAPI</a> ·{' '}
+        <a href="/llms.txt">llms.txt</a> · <a href="/llms-full.txt">all listings (Markdown)</a> ·{' '}
+        <a href="/sitemap.xml">sitemap</a>
+      </nav>
     </main>
   );
 }

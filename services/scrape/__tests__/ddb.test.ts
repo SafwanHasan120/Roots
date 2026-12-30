@@ -73,6 +73,19 @@ describe('listingHash', () => {
     expect(listingHash({ ...base, linkHealth: 'healthy' })).toBe(listingHash(base));
   });
 
+  it('changes when terms change, so existing rows pick them up', () => {
+    expect(listingHash({ ...base, terms: ['Summer 2027'] })).not.toBe(listingHash(base));
+    expect(listingHash({ ...base, terms: ['Summer 2027'] })).not.toBe(
+      listingHash({ ...base, terms: ['Fall 2027'] }),
+    );
+  });
+
+  it('does not change for termSource alone', () => {
+    expect(listingHash({ ...base, terms: ['Summer 2027'], termSource: 'source' })).toBe(
+      listingHash({ ...base, terms: ['Summer 2027'], termSource: 'title' }),
+    );
+  });
+
   it('produces a sha256 hex digest', () => {
     expect(listingHash(base)).toMatch(/^[0-9a-f]{64}$/);
   });

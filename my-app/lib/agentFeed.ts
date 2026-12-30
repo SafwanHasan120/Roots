@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { queryRecent } from './listingsRepo';
 import { normalizeCompanyName } from './companyNormalizer';
+import { termsFromSource, parseTermLabel } from './termDetect';
 import type { Internship } from './types';
 
 /**
@@ -26,6 +27,10 @@ export interface PublicListing {
   applyUrl: string | null;
   /** ISO 8601, or null when the source gave no parseable date. */
   datePosted: string | null;
+  /** Canonical labels such as "Summer 2027", "Co-op", "Other". Empty when unknown. */
+  terms: string[];
+  /** How the terms were determined; null when terms is empty. */
+  termSource: 'source' | 'title' | 'jd' | 'inferred' | null;
   isExpired: boolean;
   linkHealth: 'healthy' | 'not-found' | 'server-error' | 'timeout' | 'unknown';
   url: string;
@@ -102,6 +107,10 @@ export function toPublicListing(row: Internship): PublicListing {
     locations: splitLocations(row.location ?? ''),
     applyUrl: safeHttpUrl(row.appUrl),
     datePosted: row.dateMs > 0 ? new Date(row.dateMs).toISOString() : null,
+    // Re-parsed rather than copied: stored terms are re-validated into canonical
+    // labels so nothing free-form from the table reaches the public feed.
+    terms: termsFromSource(row.terms ?? []),
+    termSource: termsFromSource(row.terms ?? []).length ? (row.termSource ?? null) : null,
     isExpired: row.isExpired === true,
     linkHealth: row.linkHealth ?? 'unknown',
     url: `${siteUrl()}/jobs/${id}`,
@@ -160,6 +169,7 @@ export interface ListingQuery {
   company?: string;
   location?: string;
   role?: string;
+  term?: string;
   since?: string;
   includeExpired?: boolean;
   limit?: number;
@@ -185,6 +195,10 @@ export function parseQuery(params: URLSearchParams): ListingQuery {
   }
   const since = str('since', 40);
   if (since && Number.isNaN(Date.parse(since))) throw new QueryError('since must be an ISO 8601 date');
+  const term = str('term', 30);
+  if (term && !parseTermLabel(term)) {
+    throw new QueryError('term must look like "Summer 2027", "Fall" or "Co-op"');
+  }
   const cursor = str('cursor', 20);
   if (cursor && !/^o\d{1,7}$/.test(cursor)) throw new QueryError('invalid cursor');
 
@@ -193,6 +207,7 @@ export function parseQuery(params: URLSearchParams): ListingQuery {
     company: str('company'),
     location: str('location'),
     role: str('role'),
+    term,
     since,
     includeExpired: params.get('includeExpired') === 'true',
     limit,
@@ -211,6 +226,7 @@ export function filterListings(rows: PublicListing[], query: ListingQuery): List
   const lc = (s?: string) => s?.toLowerCase();
   const q = lc(query.q);
   const role = lc(query.role);
+  const termFilter = query.term ? parseTermLabel(query.term) : undefined;
   const location = lc(query.location);
   const companyNorm = query.company ? companySlug(query.company) : undefined;
   const sinceMs = query.since ? Date.parse(query.since) : undefined;
@@ -218,6 +234,14 @@ export function filterListings(rows: PublicListing[], query: ListingQuery): List
   const matched = rows.filter((r) => {
     if (!query.includeExpired && r.isExpired) return false;
     if (companyNorm && r.companySlug !== companyNorm) return false;
+    if (termFilter) {
+      const ok = r.terms.some((t) => {
+        const p = parseTermLabel(t);
+        // A year-less filter ("Summer") matches any year; a dated one is exact.
+        return p && p.type === termFilter.type && (!termFilter.year || p.year === termFilter.year);
+      });
+      if (!ok) return false;
+    }
     if (role && !r.role.toLowerCase().includes(role)) return false;
     if (location && !r.locations.some((l) => l.toLowerCase().includes(location))) return false;
     if (sinceMs !== undefined && (!r.datePosted || Date.parse(r.datePosted) < sinceMs)) return false;

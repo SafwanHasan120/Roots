@@ -11,6 +11,8 @@ export interface Internship {
   source: string; // repo slug
   linkHealth?: 'healthy' | 'not-found' | 'server-error' | 'timeout' | 'unknown'; // URL validation status
   isExpired?: boolean; // true if listing is stale
+  terms?: string[]; // canonical labels, e.g. "Summer 2027", "Co-op"; empty/absent = unknown
+  termSource?: 'source' | 'title' | 'jd' | 'inferred'; // how terms were determined
   expirationReason?: 'over-6-months' | 'posted-last-year' | 'no-date' | 'fresh'; // why it's expired (or not)
 }
 

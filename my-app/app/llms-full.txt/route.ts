@@ -8,8 +8,9 @@ export async function GET() {
     const lines = rows.map((l) => {
       const date = l.datePosted ? l.datePosted.slice(0, 10) : 'unknown date';
       const where = l.locations.length ? l.locations.join(' | ') : 'location unspecified';
+      const term = l.terms.length ? `, term ${l.terms.join(' / ')}` : '';
       const apply = l.applyUrl ? ` [apply](${l.applyUrl})` : '';
-      return `- ${l.company}: ${l.role} (${where}), posted ${date}. [details](${l.url})${apply}`;
+      return `- ${l.company}: ${l.role} (${where}), posted ${date}${term}. [details](${l.url})${apply}`;
     });
     const body = `# Roots: all active internship listings
 

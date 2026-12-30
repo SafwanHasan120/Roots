@@ -4,6 +4,7 @@ import { normalizeCompanyName } from './companyNormalizer';
 import { detectExpiration } from './expirationDetector';
 import { fetchWithRetry } from './retryManager';
 import { initRateLimiter, rateLimitedFetch } from './rateLimiter';
+import { termsFromSource, resolveTerms, yearFromSlug } from './termDetect';
 import sourcesData from './sources.json';
 
 // Initialize rate limiter on module load
@@ -288,6 +289,7 @@ function parseMarkdown(md: string, source: string): Internship[] {
       dateMs,
       prestigeScore: prestigeOf(company),
       source,
+      ...resolveTerms([], role),
     });
   }
 
@@ -412,6 +414,12 @@ async function scrapeRepo(url: string, scrapeState?: any, useNoStore: boolean = 
                   dateMs,
                   prestigeScore: prestigeOf(company),
                   source: slug,
+                  // Simplify publishes `terms: string[]`, vanshb03 `season`. Both
+                  // were previously dropped here.
+                  ...resolveTerms(
+                    termsFromSource(item.terms ?? item.season, yearFromSlug(slug)),
+                    item.title || item.role || '',
+                  ),
                 };
               })
               // A record with no company and no link is unusable downstream.

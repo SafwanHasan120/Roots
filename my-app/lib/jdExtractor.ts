@@ -209,7 +209,44 @@ async function extractFromHTML(html: string): Promise<string | null> {
   }
 }
 
-async function fetchWithFollowRedirects(url: string): Promise<{ html: string; finalUrl: string }> {
+/** Called with every URL about to be fetched, including each redirect hop. Throws to refuse. */
+export type UrlGuard = (url: string) => Promise<void>;
+
+const MAX_REDIRECTS = 5;
+
+/**
+ * Unattended callers (the scrape pipeline's term worker) fetch URLs scraped from
+ * third-party repos, so redirects are followed by hand and every hop is
+ * validated — a public URL that 302s to an internal address is refused. The
+ * default path (user-initiated tailoring) is unchanged.
+ */
+async function fetchGuarded(
+  startUrl: string,
+  guard: UrlGuard,
+): Promise<{ html: string; finalUrl: string }> {
+  let current = startUrl;
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    await guard(current);
+    const res = await rateLimitedFetch(current, () =>
+      fetch(current, { redirect: 'manual', signal: AbortSignal.timeout(10000) }),
+    );
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get('location');
+      if (!location) throw new Error(`Redirect without Location from ${current}`);
+      current = new URL(location, current).toString();
+      continue;
+    }
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return { html: await res.text(), finalUrl: current };
+  }
+  throw new Error('Too many redirects');
+}
+
+async function fetchWithFollowRedirects(
+  url: string,
+  guard?: UrlGuard,
+): Promise<{ html: string; finalUrl: string }> {
+  if (guard) return fetchGuarded(url, guard);
   return rateLimitedFetch(url, async () => {
     const res = await fetchWithRetry(url, {
       timeoutMs: 10000,
@@ -220,7 +257,7 @@ async function fetchWithFollowRedirects(url: string): Promise<{ html: string; fi
   });
 }
 
-export async function extractJD(url: string): Promise<ExtractedJD> {
+export async function extractJD(url: string, options?: { guard?: UrlGuard }): Promise<ExtractedJD> {
   // Check cache first
   const cached = jdCache.get(url);
   if (cached && Date.now() - cached.cachedAt < CACHE_TTL_MS) {
@@ -228,7 +265,7 @@ export async function extractJD(url: string): Promise<ExtractedJD> {
   }
 
   try {
-    const { html, finalUrl } = await fetchWithFollowRedirects(url);
+    const { html, finalUrl } = await fetchWithFollowRedirects(url, options?.guard);
 
     // Strategy 1: JSON-LD (before any script stripping)
     let text = await extractFromJsonLD(html);

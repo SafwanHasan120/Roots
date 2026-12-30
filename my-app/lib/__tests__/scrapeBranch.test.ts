@@ -92,3 +92,27 @@ describe('branch propagation into GitHub requests', () => {
     expect(requestedUrls().some((u) => u.includes('listings.json'))).toBe(false);
   });
 });
+
+describe('term extraction from feeds', () => {
+  const feed = [
+    { url: 'https://a.com/1', company_name: 'A', title: 'SWE Intern', locations: ['NYC'], date_posted: 1760000000, terms: ['Summer 2027'] },
+    { url: 'https://a.com/2', company_name: 'B', title: 'Data Intern', locations: ['SF'], date_posted: 1760000000, terms: ['N/A'] },
+    { url: 'https://a.com/3', company_name: 'C', title: 'Software Co-op', locations: ['LA'], date_posted: 1760000000, season: 'Summer' },
+    { url: 'https://a.com/4', company_name: 'D', title: 'Analyst (Winter 2027)', locations: ['LA'], date_posted: 1760000000 },
+  ];
+
+  it('reads Simplify terms and vanshb03 season, falls back to the title, and drops N/A', async () => {
+    vi.mocked(retryManager.fetchWithRetry).mockImplementation(async (u: string) =>
+      u.includes('listings.json') ? res(feed) : res([{ sha: 'abc' }]).ok && u.includes('api.github.com') ? res([{ sha: 'abc' }]) : res('# readme'),
+    );
+    const out = await scrapeOneSource(DEV_URL);
+    const byUrl = Object.fromEntries(out.listings.map((l) => [l.appUrl, l]));
+    expect(byUrl['https://a.com/1'].terms).toEqual(['Summer 2027']);
+    expect(byUrl['https://a.com/1'].termSource).toBe('source');
+    expect(byUrl['https://a.com/2'].terms ?? []).toEqual([]);
+    // vanshb03's bare "Summer" gets the cycle year from the repo name; the Co-op title wins
+    expect(byUrl['https://a.com/3'].terms).toEqual(['Co-op 2027']);
+    expect(byUrl['https://a.com/4'].terms).toEqual(['Winter 2027']);
+    expect(byUrl['https://a.com/4'].termSource).toBe('title');
+  });
+});

@@ -12,7 +12,7 @@ ${UNTRUSTED_NOTICE}
 
 ## Data access (preferred order)
 
-- [JSON API](${base}/api/internships): GET, newest first. Query: q, company, location, role, since (ISO date), includeExpired, limit (1-${MAX_LIMIT}), cursor (use nextCursor from the previous page). Poll with since= to find new listings.
+- [JSON API](${base}/api/internships): GET, newest first. Query: q, company, location, role, term (e.g. "Summer 2027", "Fall", "Co-op"), since (ISO date), includeExpired, limit (1-${MAX_LIMIT}), cursor (use nextCursor from the previous page). Poll with since= to find new listings.
 - [OpenAPI spec](${base}/openapi.json)
 - [Full dataset as Markdown](${base}/llms-full.txt): every active listing in one file.
 - [Sitemap](${base}/sitemap.xml): home, per-company pages and per-listing pages.
@@ -31,7 +31,7 @@ ${UNTRUSTED_NOTICE}
 
 ## Freshness
 
-Listings are re-scraped on a daily schedule; API responses are cached for about 60 seconds. datePosted is the date given by the source and may be null.
+Listings are re-scraped on a daily schedule; API responses are cached for about 60 seconds. datePosted is the date given by the source and may be null. terms (Summer / Fall / Winter / Spring / Co-op / Other, with a year when known) is empty when it could not be determined; termSource says whether it came from the source feed, the title, the job description, or was inferred from start date and duration.
 `;
   return new Response(body, {
     headers: {

@@ -13,6 +13,8 @@ export const LISTING_FIELDS = [
   'locations',
   'applyUrl',
   'datePosted',
+  'terms',
+  'termSource',
   'isExpired',
   'linkHealth',
   'url',
@@ -45,6 +47,7 @@ export function buildOpenApi() {
             param('company', 'Company name (aliases such as "Facebook" resolve to "Meta")'),
             param('location', 'Substring match on any location'),
             param('role', 'Substring match on the role title'),
+            param('term', 'Internship term: "Summer 2027", "Summer" (any year), "Fall", "Winter", "Spring", "Co-op" or "Other"'),
             param('since', 'ISO 8601 date; only listings posted on/after it', { type: 'string', format: 'date-time' }),
             param('includeExpired', 'Include stale listings (default false)', { type: 'boolean' }),
             param('limit', `Page size, 1-${MAX_LIMIT} (default ${DEFAULT_LIMIT})`, {
@@ -93,6 +96,16 @@ export function buildOpenApi() {
             locations: { type: 'array', items: { type: 'string' } },
             applyUrl: { type: ['string', 'null'], format: 'uri', description: "Employer's application page" },
             datePosted: { type: ['string', 'null'], format: 'date-time' },
+            terms: {
+              type: 'array',
+              items: { type: 'string' },
+              description: 'Canonical term labels, e.g. "Summer 2027", "Co-op". Empty when the term could not be determined.',
+            },
+            termSource: {
+              type: ['string', 'null'],
+              enum: ['source', 'title', 'jd', 'inferred', null],
+              description: 'How terms were determined: the source feed, the role title, the job description, or inferred from start date and duration.',
+            },
             isExpired: { type: 'boolean' },
             linkHealth: { enum: ['healthy', 'not-found', 'server-error', 'timeout', 'unknown'] },
             url: { type: 'string', format: 'uri', description: 'Canonical page for this listing on this site' },

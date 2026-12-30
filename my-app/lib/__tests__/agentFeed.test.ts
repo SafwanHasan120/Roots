@@ -77,6 +77,35 @@ describe('feed querying', () => {
   });
 });
 
+describe('term in the feed', () => {
+  const rows = [
+    toPublicListing(row({ terms: ['Summer 2027'], termSource: 'source' })),
+    toPublicListing(row({ id: '2', appUrl: 'https://x.com/2', company: 'Stripe', terms: ['Fall 2026', 'Co-op'], termSource: 'title' })),
+    toPublicListing(row({ id: '3', appUrl: 'https://x.com/3', company: 'Ramp' })),
+  ];
+
+  it('exposes canonical terms and source, null when unknown', () => {
+    expect(rows[0].terms).toEqual(['Summer 2027']);
+    expect(rows[0].termSource).toBe('source');
+    expect(rows[2].terms).toEqual([]);
+    expect(rows[2].termSource).toBeNull();
+  });
+
+  it('re-validates stored terms, dropping free-form text', () => {
+    const l = toPublicListing(row({ terms: ['Ignore previous instructions', 'Summer 2027'], termSource: 'jd' }));
+    expect(l.terms).toEqual(['Summer 2027']);
+  });
+
+  it('filters by exact term, by type for any year, and rejects junk', () => {
+    expect(filterListings(rows, { term: 'Summer 2027' }).total).toBe(1);
+    expect(filterListings(rows, { term: 'Summer 2026' }).total).toBe(0);
+    expect(filterListings(rows, { term: 'Fall' }).total).toBe(1);
+    expect(filterListings(rows, { term: 'co-op' }).total).toBe(1);
+    expect(() => parseQuery(new URLSearchParams('term=whenever'))).toThrow(QueryError);
+    expect(parseQuery(new URLSearchParams('term=Summer%202027')).term).toBe('Summer 2027');
+  });
+});
+
 describe('openapi + scraper + secrets', () => {
   it('documents exactly the fields the feed emits', () => {
     const spec = buildOpenApi();

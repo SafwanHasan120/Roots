@@ -33,6 +33,8 @@ export class ScrapeStack extends Stack {
   public readonly dlq: Queue;
   public readonly dispatcher: NodejsFunction;
   public readonly worker: NodejsFunction;
+  public readonly termWorker: NodejsFunction;
+  public readonly termDlq: Queue;
 
   constructor(scope: Construct, id: string, props: ScrapeStackProps) {
     super(scope, id, props);
@@ -61,6 +63,16 @@ export class ScrapeStack extends Stack {
         // attempts is a code or schema problem a fourth will not fix.
         maxReceiveCount: 3,
       },
+    });
+
+    // Term enrichment: one message per listing, fetched from a separate,
+    // throttled consumer so slow job pages can never eat the scrape worker's
+    // timeout or the account's 10-execution concurrency budget.
+    const termDlq = new Queue(this, 'TermDlq', { retentionPeriod: Duration.days(14) });
+    const termTimeout = Duration.seconds(60);
+    const termQueue = new Queue(this, 'TermQueue', {
+      visibilityTimeout: Duration.seconds(termTimeout.toSeconds() * 6),
+      deadLetterQueue: { queue: termDlq, maxReceiveCount: 3 },
     });
 
     // --- bundling -----------------------------------------------------------
@@ -128,11 +140,30 @@ export class ScrapeStack extends Stack {
       // source count grows enough for fan-out to matter.
       environment: {
         ...commonFnProps.environment,
+        TERM_QUEUE_URL: termQueue.queueUrl,
         ...(props.githubTokenParameterName
           ? { GITHUB_TOKEN_PARAM: props.githubTokenParameterName }
           : {}),
       },
     });
+
+    const termWorker = new NodejsFunction(this, 'TermWorker', {
+      ...commonFnProps,
+      entry: path.join(SERVICES, 'termWorker.ts'),
+      handler: 'handler',
+      memorySize: 512,
+      timeout: termTimeout,
+    });
+
+    termWorker.addEventSource(
+      new SqsEventSource(termQueue, {
+        batchSize: 1,
+        // Hard cap on parallel executions. The account allows 10 in total and
+        // reserved concurrency is unavailable, so this is what keeps term
+        // fetching from starving the scrape and tailor workers.
+        maxConcurrency: 2,
+      }),
+    );
 
     worker.addEventSource(
       new SqsEventSource(queue, {
@@ -147,6 +178,8 @@ export class ScrapeStack extends Stack {
     queue.grantSendMessages(dispatcher);
     table.grantReadWriteData(dispatcher);
     table.grantReadWriteData(worker);
+    table.grantReadWriteData(termWorker);
+    termQueue.grantSendMessages(worker);
 
     // grantReadWriteData covers the table but not its indexes, which the sweep
     // queries directly.
@@ -215,10 +248,14 @@ export class ScrapeStack extends Stack {
     this.dlq = dlq;
     this.dispatcher = dispatcher;
     this.worker = worker;
+    this.termWorker = termWorker;
+    this.termDlq = termDlq;
 
     new CfnOutput(this, 'QueueUrl', { value: queue.queueUrl });
     new CfnOutput(this, 'DlqUrl', { value: dlq.queueUrl });
     new CfnOutput(this, 'DispatcherName', { value: dispatcher.functionName });
+    new CfnOutput(this, 'TermQueueUrl', { value: termQueue.queueUrl });
+    new CfnOutput(this, 'TermDlqUrl', { value: termDlq.queueUrl });
     new CfnOutput(this, 'WorkerName', { value: worker.functionName });
   }
 }

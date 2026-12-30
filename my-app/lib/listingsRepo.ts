@@ -84,6 +84,10 @@ function toInternship(item: Record<string, unknown>): Internship | null {
     linkHealth: item.linkHealth as Internship['linkHealth'],
     isExpired: typeof item.isExpired === 'boolean' ? item.isExpired : undefined,
     expirationReason: item.expirationReason as Internship['expirationReason'],
+    terms: Array.isArray(item.terms)
+      ? item.terms.filter((t): t is string => typeof t === 'string')
+      : undefined,
+    termSource: item.termSource as Internship['termSource'],
   };
 }
 

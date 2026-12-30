@@ -11,6 +11,7 @@ import { formatDateToMonthDay } from '@/lib/scraper';
 import { companyFocus, type CompanyFocus } from '@/lib/companies';
 import { locationMatches, topLocationPills } from '@/lib/places';
 import { ROLE_LABELS, rolesFor } from '@/lib/roleBuckets';
+import { compareTerms } from '@/lib/termDetect';
 import { tailorResume, TailorError, NeedsJobDescriptionError } from '@/lib/tailorClient';
 import JobDescriptionModal from '@/components/JobDescriptionModal';
 import TailorStatusWidget, { type TailorWidgetJob } from '@/components/TailorStatusWidget';
@@ -145,11 +146,30 @@ function groupDateLabel(items: Internship[]): string {
   return minLabel === maxLabel ? maxLabel : `${minLabel} – ${maxLabel}`;
 }
 
+/** Distinct terms across a folded run, in display order. */
+function groupTerms(items: Internship[]): string[] {
+  return [...new Set(items.flatMap((i) => i.terms ?? []))].sort(compareTerms);
+}
+
+/** Up to two terms inline, the rest in a +N hint with the full list on hover. "—" when unknown. */
+function TermLabel({ terms }: { terms?: string[] }) {
+  if (!terms || terms.length === 0) return <span className="text-gray-400">—</span>;
+  const shown = terms.slice(0, 2);
+  const extra = terms.length - shown.length;
+  return (
+    <span className="whitespace-nowrap" title={terms.join(', ')}>
+      {shown.join(', ')}
+      {extra > 0 && <span className="ml-1 text-xs text-gray-400">+{extra}</span>}
+    </span>
+  );
+}
+
 export default function InternshipTable({ internships, showFavorites = true, onlyFavorites = false }: Props) {
   const [query, setQuery] = useState('');
   const [activeLocs, setActiveLocs] = useState<Set<string>>(new Set());
   const [activeRoles, setActiveRoles] = useState<Set<string>>(new Set());
   const [activeCompanies, setActiveCompanies] = useState<Set<string>>(new Set());
+  const [activeTerms, setActiveTerms] = useState<Set<string>>(new Set());
   const [tailoring, setTailoring] = useState<Map<string, boolean>>(new Map());
   const [tailorErrors, setTailorErrors] = useState<Map<string, string>>(new Map());
   const [tailorNotices, setTailorNotices] = useState<TailorWidgetJob[]>([]);
@@ -234,6 +254,18 @@ export default function InternshipTable({ internships, showFavorites = true, onl
     [internships],
   );
 
+  // Only terms that actually occur, in type-then-year order. Listings with no
+  // detected term are not offered as a pill; they show "—" in the table.
+  const termTags = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const i of internships) {
+      for (const t of i.terms ?? []) counts.set(t, (counts.get(t) ?? 0) + 1);
+    }
+    return [...counts.entries()]
+      .sort(([a], [b]) => compareTerms(a, b))
+      .map(([label, count]) => ({ label, count }));
+  }, [internships]);
+
   const companyCounts = useMemo(() => {
     const counts: Record<CompanyFocus, number> = { tech: 0, finance: 0 };
     for (const i of internships) {
@@ -262,6 +294,11 @@ export default function InternshipTable({ internships, showFavorites = true, onl
       rows = rows.filter((i) => rolesFor(i.role).some((label) => activeRoles.has(label)));
     }
 
+    // filter terms (match any selected term)
+    if (activeTerms.size > 0) {
+      rows = rows.filter((i) => (i.terms ?? []).some((t) => activeTerms.has(t)));
+    }
+
     // filter company pills (match any selected group)
     if (activeCompanies.size > 0) {
       rows = rows.filter((i) => {
@@ -271,7 +308,7 @@ export default function InternshipTable({ internships, showFavorites = true, onl
     }
 
     return rows;
-  }, [query, fuse, internships, activeLocs, activeRoles, activeCompanies]);
+  }, [query, fuse, internships, activeLocs, activeRoles, activeCompanies, activeTerms]);
 
   // Newest first. Unknown dates (dateMs 0) sort last.
   const sorted = useMemo(() => {
@@ -312,14 +349,15 @@ export default function InternshipTable({ internships, showFavorites = true, onl
   useEffect(() => {
     setExpanded(new Set());
     setVisibleGroups(GROUP_PAGE_SIZE);
-  }, [query, activeLocs, activeRoles, activeCompanies]);
+  }, [query, activeLocs, activeRoles, activeCompanies, activeTerms]);
 
-  const hasFilters = query.trim() !== '' || activeLocs.size > 0 || activeRoles.size > 0 || activeCompanies.size > 0;
+  const hasFilters = query.trim() !== '' || activeLocs.size > 0 || activeRoles.size > 0 || activeCompanies.size > 0 || activeTerms.size > 0;
   const clearAll = () => {
     setQuery('');
     setActiveLocs(new Set());
     setActiveRoles(new Set());
     setActiveCompanies(new Set());
+    setActiveTerms(new Set());
   };
 
   /**
@@ -460,6 +498,32 @@ export default function InternshipTable({ internships, showFavorites = true, onl
           </div>
         </div>
 
+        {/* Terms */}
+        {termTags.length > 0 && (
+          <div className="mt-6">
+            <div className="mb-3 text-[11px] font-semibold uppercase tracking-[0.16em] text-gray-500">
+              Term
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {termTags.map(({ label, count }) => {
+                const on = activeTerms.has(label);
+                return (
+                  <button
+                    key={label}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => setActiveTerms((s) => toggle(s, label))}
+                    className={`${PILL_BASE} ${on ? PILL_ON : PILL_OFF}`}
+                  >
+                    {label}
+                    <span className="ml-1.5 text-xs opacity-60">{count}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* Roles */}
         <div className="mt-6">
           <div className="mb-3 text-[11px] font-semibold uppercase tracking-[0.16em] text-gray-500">
@@ -544,6 +608,9 @@ export default function InternshipTable({ internships, showFavorites = true, onl
                 Location
               </th>
               <th className="px-6 py-4 text-[11px] font-semibold uppercase tracking-[0.14em] text-gray-500">
+                Term
+              </th>
+              <th className="px-6 py-4 text-[11px] font-semibold uppercase tracking-[0.14em] text-gray-500">
                 Posted
               </th>
               <th className="px-6 py-4 text-[11px] font-semibold uppercase tracking-[0.14em] text-gray-500">
@@ -589,6 +656,9 @@ export default function InternshipTable({ internships, showFavorites = true, onl
                         <ChevronIcon className="h-3.5 w-3.5" />
                         {g.items.length} open positions
                       </button>
+                    </td>
+                    <td className="px-3 py-4 align-middle text-sm text-gray-500">
+                      <TermLabel terms={groupTerms(g.items)} />
                     </td>
                     <td className="whitespace-nowrap px-3 py-4 align-middle text-sm tabular-nums text-gray-500">
                       {groupDateLabel(g.items)}
@@ -643,6 +713,9 @@ export default function InternshipTable({ internships, showFavorites = true, onl
                     <PinIcon className="h-3.5 w-3.5 shrink-0 text-gray-300" />
                     {i.location}
                   </span>
+                </td>
+                <td className="px-3 py-4 align-middle text-sm text-gray-500">
+                  <TermLabel terms={i.terms} />
                 </td>
                 <td className="whitespace-nowrap px-3 py-4 align-middle text-sm tabular-nums text-gray-500">
                   {formatDateToMonthDay(i.dateMs)}
@@ -848,6 +921,11 @@ export default function InternshipTable({ internships, showFavorites = true, onl
               <PinIcon className="h-3.5 w-3.5 shrink-0 text-gray-300" />
               {i.location}
             </div>
+            {i.terms && i.terms.length > 0 && (
+              <div className="mt-2 text-xs font-medium text-gray-600">
+                <TermLabel terms={i.terms} />
+              </div>
+            )}
 
             <div className="mt-4 flex items-center gap-2">
               {i.appUrl ? (

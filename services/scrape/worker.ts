@@ -15,6 +15,7 @@ import type { Internship } from '@app/types';
 import { scrapeOneSource, type SourceState } from '@app/scraper';
 import { validateUrls } from '@app/urlValidator';
 import { upsertListing, getSourceState, putSourceState } from './ddb.js';
+import { enqueueTermJobs } from './termEnrich.js';
 
 interface ScrapeMessage {
   url: string;
@@ -29,6 +30,7 @@ export interface WorkerSummary {
   written: number;
   unchanged: number;
   skipped: boolean;
+  termJobs?: number;
 }
 
 /**
@@ -123,6 +125,10 @@ async function processRecord(record: SQSRecord): Promise<WorkerSummary> {
     }
   }
 
+  // Listings the feed and title could not date go to the term worker. Runs after
+  // the upserts so the rows exist, and swallows its own errors.
+  const termJobs = await enqueueTermJobs(writable);
+
   const summary: WorkerSummary = {
     slug,
     runId,
@@ -130,6 +136,7 @@ async function processRecord(record: SQSRecord): Promise<WorkerSummary> {
     written,
     unchanged,
     skipped: false,
+    termJobs,
   };
   console.log(JSON.stringify(summary));
   return summary;

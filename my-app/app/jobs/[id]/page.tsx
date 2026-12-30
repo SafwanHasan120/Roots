@@ -53,6 +53,10 @@ export default async function JobPage({ params }: Props) {
           <dd className="inline">{l.locations.join(' | ') || 'Not specified'}</dd>
         </div>
         <div>
+          <dt className="inline font-medium">Term: </dt>
+          <dd className="inline">{l.terms.join(', ') || 'Not specified'}</dd>
+        </div>
+        <div>
           <dt className="inline font-medium">Posted: </dt>
           <dd className="inline">{l.datePosted ? l.datePosted.slice(0, 10) : 'Unknown'}</dd>
         </div>

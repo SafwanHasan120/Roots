@@ -30,7 +30,8 @@ describe('ScrapeStack', () => {
 
   describe('queues', () => {
     it('creates a work queue and a DLQ', () => {
-      template.resourceCountIs('AWS::SQS::Queue', 2);
+      // scrape queue + DLQ, term queue + DLQ
+      template.resourceCountIs('AWS::SQS::Queue', 4);
     });
 
     it('dead-letters after exactly 3 receives', () => {
@@ -44,30 +45,29 @@ describe('ScrapeStack', () => {
       // Too low and SQS redelivers a message still being processed, producing
       // duplicate work and a DLQ entry for a job that actually succeeded.
       const queues = template.findResources('AWS::SQS::Queue');
-      const work = Object.values(queues).find((q) => q.Properties?.RedrivePolicy);
-
-      // Assert the RELATIONSHIP, not a literal. Pinning the number meant every
-      // worker-timeout change broke this test for no reason, which invites
-      // updating the constant without rechecking the invariant.
-      //
-      // Select the worker by its event-source mapping rather than by taking the
-      // max Timeout across functions — CDK's own bundling custom resource is a
-      // Lambda too, and it has a longer timeout than anything we declare.
-      const mappings = template.findResources('AWS::Lambda::EventSourceMapping');
-      const workerRef = Object.values(mappings)[0]?.Properties?.FunctionName?.Ref;
       const fns = template.findResources('AWS::Lambda::Function');
-      const workerTimeout = Number(fns[workerRef]?.Properties?.Timeout ?? 0);
-      expect(workerTimeout, 'could not locate the worker function').toBeGreaterThan(0);
 
-      expect(work?.Properties.VisibilityTimeout).toBe(workerTimeout * 6);
-      // SQS hard cap; exceeding it fails the deploy, not the test.
-      expect(work?.Properties.VisibilityTimeout).toBeLessThanOrEqual(43200);
+      // Assert the RELATIONSHIP, not a literal: every queue that feeds a function
+      // must hide a message for 6x that function's timeout. Pair each event-source
+      // mapping with its queue and function so adding a queue cannot silently
+      // skip the check.
+      const mappings = Object.values(template.findResources('AWS::Lambda::EventSourceMapping'));
+      expect(mappings.length, 'expected one mapping per work queue').toBe(2);
+      for (const m of mappings) {
+        const queueLogicalId = m.Properties?.EventSourceArn?.['Fn::GetAtt']?.[0];
+        const timeout = Number(fns[m.Properties?.FunctionName?.Ref]?.Properties?.Timeout ?? 0);
+        expect(timeout, 'could not locate the consumer function').toBeGreaterThan(0);
+        const visibility = queues[queueLogicalId]?.Properties?.VisibilityTimeout;
+        expect(visibility).toBe(timeout * 6);
+        // SQS hard cap; exceeding it fails the deploy, not the test.
+        expect(visibility).toBeLessThanOrEqual(43200);
+      }
     });
   });
 
   describe('functions', () => {
-    it('creates the dispatcher and the worker', () => {
-      expect(ourFunctions(template)).toHaveLength(2);
+    it('creates the dispatcher, the worker and the term worker', () => {
+      expect(ourFunctions(template)).toHaveLength(3);
     });
 
     it('runs everything on ARM64', () => {
@@ -129,6 +129,24 @@ describe('ScrapeStack', () => {
           `${id} should not declare FunctionResponseTypes`,
         ).toBeUndefined();
       }
+    });
+  });
+
+  describe('term enrichment', () => {
+    it('caps the term worker at 2 concurrent executions', () => {
+      // Account concurrency is 10 and reservations are unavailable, so the
+      // event-source cap is the only thing keeping job-page fetching from
+      // starving the scrape and tailor workers.
+      template.hasResourceProperties('AWS::Lambda::EventSourceMapping', {
+        ScalingConfig: { MaximumConcurrency: 2 },
+      });
+    });
+
+    it('gives the scrape worker the term queue url', () => {
+      const withQueue = ourFunctions(template).filter(
+        ([, f]) => f.Properties.Environment.Variables.TERM_QUEUE_URL !== undefined,
+      );
+      expect(withQueue).toHaveLength(1);
     });
   });
 

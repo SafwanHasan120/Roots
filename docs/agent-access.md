@@ -6,7 +6,7 @@ The site is built to be read by AI agents (Muse, ChatGPT, Claude, Perplexity, cr
 | What | Where |
 |---|---|
 | Discovery | `/robots.txt`, `/llms.txt`, `/openapi.json`, `/sitemap.xml` |
-| JSON API | `GET /api/internships` (q, company, location, role, since, includeExpired, limit, cursor) |
+| JSON API | `GET /api/internships` (q, company, location, role, term, since, includeExpired, limit, cursor) |
 | Bulk | `/llms-full.txt` (Markdown, all active listings) |
 | HTML + JSON-LD | `/`, `/company/[slug]`, `/jobs/[id]` |
 
@@ -31,3 +31,6 @@ Can: search, filter, paginate, cite `/jobs/{id}`, follow `applyUrl` to the emplo
 - No CSP header yet (needs a nonce plan for Next inline scripts and Firebase).
 - Tailor SSRF guard (`lib/urlGuard.ts`) now covers more ranges but still does not pin the resolved IP or re-validate redirects.
 - Firebase signup is open: consider App Check / email verification to protect Claude spend on tailoring.
+
+## Term (Summer / Fall / Winter / Spring / Co-op / Other)
+Every listing carries `terms` (canonical labels like `Summer 2027`, `Co-op`; empty = unknown) and `termSource` (`source` | `title` | `jd` | `inferred`). Detection lives in `my-app/lib/termDetect.ts`; see `docs/term-detection.md`.

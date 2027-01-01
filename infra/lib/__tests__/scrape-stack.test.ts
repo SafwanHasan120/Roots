@@ -119,11 +119,12 @@ describe('ScrapeStack', () => {
       });
     });
 
-    it('does not set partial batch response', () => {
+    it('does not set partial batch response on batchSize 1 consumers', () => {
       // Meaningless at batchSize 1; setting it implies a guarantee the handler
-      // does not actually provide.
+      // does not actually provide. (The batched term worker does report them.)
       const mappings = template.findResources('AWS::Lambda::EventSourceMapping');
       for (const [id, m] of Object.entries(mappings)) {
+        if (m.Properties?.BatchSize !== 1) continue;
         expect(
           m.Properties?.FunctionResponseTypes,
           `${id} should not declare FunctionResponseTypes`,
@@ -140,6 +141,23 @@ describe('ScrapeStack', () => {
       template.hasResourceProperties('AWS::Lambda::EventSourceMapping', {
         ScalingConfig: { MaximumConcurrency: 2 },
       });
+    });
+
+    it('batches term records with partial-failure reporting', () => {
+      template.hasResourceProperties('AWS::Lambda::EventSourceMapping', {
+        BatchSize: 5,
+        MaximumBatchingWindowInSeconds: 10,
+        FunctionResponseTypes: ['ReportBatchItemFailures'],
+        ScalingConfig: { MaximumConcurrency: 2 },
+      });
+    });
+
+    it('gives the term worker enough time for a paced batch', () => {
+      const mappings = Object.values(template.findResources('AWS::Lambda::EventSourceMapping'));
+      const termMapping = mappings.filter((m) => m.Properties?.BatchSize === 5);
+      expect(termMapping).toHaveLength(1);
+      const fnId = termMapping[0].Properties.FunctionName.Ref;
+      expect(template.toJSON().Resources[fnId].Properties.Timeout).toBe(120);
     });
 
     it('gives the scrape worker the term queue url', () => {

@@ -69,7 +69,9 @@ export class ScrapeStack extends Stack {
     // throttled consumer so slow job pages can never eat the scrape worker's
     // timeout or the account's 10-execution concurrency budget.
     const termDlq = new Queue(this, 'TermDlq', { retentionPeriod: Duration.days(14) });
-    const termTimeout = Duration.seconds(60);
+    // A batch of 5 is processed sequentially with >=2s between same-host requests
+    // (termWorker.HOST_SPACING_MS), so allow well over 5 x one slow fetch.
+    const termTimeout = Duration.seconds(120);
     const termQueue = new Queue(this, 'TermQueue', {
       visibilityTimeout: Duration.seconds(termTimeout.toSeconds() * 6),
       deadLetterQueue: { queue: termDlq, maxReceiveCount: 3 },
@@ -157,7 +159,10 @@ export class ScrapeStack extends Stack {
 
     termWorker.addEventSource(
       new SqsEventSource(termQueue, {
-        batchSize: 1,
+        batchSize: 5,
+        maxBatchingWindow: Duration.seconds(10),
+        // One bad record is retried on its own; the rest of the batch is kept.
+        reportBatchItemFailures: true,
         // Hard cap on parallel executions. The account allows 10 in total and
         // reserved concurrency is unavailable, so this is what keeps term
         // fetching from starving the scrape and tailor workers.

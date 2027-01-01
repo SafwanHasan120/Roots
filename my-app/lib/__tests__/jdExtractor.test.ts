@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { extractJD, clearJDCache, type ExtractedJD } from '../jdExtractor';
+import { extractJD, clearJDCache, workdayApiUrl, resetWorkdayBreaker, ThrottledError, type ExtractedJD } from '../jdExtractor';
 import * as rateLimiter from '../rateLimiter';
 import * as retryManager from '../retryManager';
 
@@ -397,6 +397,129 @@ describe('jdExtractor', () => {
 
         expect(result.finalUrl).toBe('https://example.com/final-url');
       });
+    });
+  });
+  describe('Workday', () => {
+    beforeEach(() => {
+      vi.mocked(rateLimiter.rateLimitedFetch).mockImplementation((_url, fn) => fn());
+      resetWorkdayBreaker();
+    });
+    const URL_ = 'https://hpe.wd5.myworkdayjobs.com/en-US/Jobs/job/Houston/Intern_R1?q=x';
+    const API = 'https://hpe.wd5.myworkdayjobs.com/wday/cxs/hpe/Jobs/job/Houston/Intern_R1';
+    const body = (desc: string) =>
+      JSON.stringify({ jobPostingInfo: { startDate: '2026-09-02', jobDescription: desc } });
+    const longDesc = '<p>Summer 2027 internship. Responsibilities include building services. Qualifications: ' +
+      'experience with distributed systems. '.repeat(15) + '</p>';
+
+    it('maps posting URLs to the CXS endpoint, with or without a locale', () => {
+      expect(workdayApiUrl(URL_)).toBe(API);
+      expect(workdayApiUrl('https://hpe.wd5.myworkdayjobs.com/Jobs/job/Houston/Intern_R1')).toBe(API);
+    });
+
+    it('rejects non-Workday, non-https and non-posting URLs', () => {
+      expect(workdayApiUrl('https://example.com/Jobs/job/x/y')).toBeNull();
+      expect(workdayApiUrl('https://evil.com/?x=.wd5.myworkdayjobs.com')).toBeNull();
+      expect(workdayApiUrl('http://hpe.wd5.myworkdayjobs.com/Jobs/job/a/b')).toBeNull();
+      expect(workdayApiUrl('https://hpe.wd5.myworkdayjobs.com/Jobs')).toBeNull();
+      expect(workdayApiUrl('not a url')).toBeNull();
+    });
+
+    it('reads the description from JSON without touching the HTML page', async () => {
+      const fetchMock = vi.fn().mockResolvedValue(new Response(body(longDesc), { status: 200 }));
+      vi.stubGlobal('fetch', fetchMock);
+      const guard = vi.fn().mockResolvedValue(undefined);
+      const r = await extractJD(URL_, { guard });
+      vi.unstubAllGlobals();
+      expect(r.method).toBe('api');
+      expect(r.text).toContain('Summer 2027 internship');
+      expect(r.text).not.toContain('2026-09-02'); // posting date is not a job start date
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock.mock.calls[0][0]).toBe(API);
+      expect(guard).toHaveBeenCalledWith(API);
+    });
+
+    it('backs off and retries when Cloudflare answers 429', async () => {
+      vi.useFakeTimers();
+      const fetchMock = vi.fn()
+        .mockResolvedValueOnce(new Response('<html>throttled</html>', { status: 429 }))
+        .mockResolvedValueOnce(new Response(body(longDesc), { status: 200 }));
+      vi.stubGlobal('fetch', fetchMock);
+      const p = extractJD(URL_, { guard: async () => {} });
+      await vi.advanceTimersByTimeAsync(5000);
+      const r = await p;
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(r.text).toContain('Summer 2027');
+    });
+
+    it('throws ThrottledError (unwrapped) once a tenant keeps answering 429', async () => {
+      vi.useFakeTimers();
+      const fetchMock = vi.fn().mockImplementation(async () => new Response('x', { status: 429 }));
+      vi.stubGlobal('fetch', fetchMock);
+      const p = extractJD(URL_, { guard: async () => {} }).catch((e) => e);
+      await vi.advanceTimersByTimeAsync(20000);
+      const err = await p;
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      expect(err).toBeInstanceOf(ThrottledError);
+      expect(fetchMock).toHaveBeenCalledTimes(2); // breaker trips on the second 429
+    });
+
+    it('stops asking a throttled tenant, then probes again after the cooldown', async () => {
+      vi.useFakeTimers();
+      const fetchMock = vi.fn().mockImplementation(async () => new Response('x', { status: 429 }));
+      vi.stubGlobal('fetch', fetchMock);
+      const other = 'https://hpe.wd5.myworkdayjobs.com/en-US/Jobs/job/Austin/Intern_R2';
+      const first = extractJD(URL_, { guard: async () => {} }).catch((e) => e);
+      await vi.advanceTimersByTimeAsync(20000);
+      await first;
+      const callsAfterTrip = fetchMock.mock.calls.length;
+
+      // Same tenant, different posting: refused without a request.
+      const err = await extractJD(other, { guard: async () => {} }).catch((e) => e);
+      expect(err).toBeInstanceOf(ThrottledError);
+      expect(fetchMock).toHaveBeenCalledTimes(callsAfterTrip);
+
+      // A different tenant is unaffected.
+      const kla = extractJD('https://kla.wd1.myworkdayjobs.com/Site/job/X/Y_1', { guard: async () => {} }).catch(() => {});
+      await vi.advanceTimersByTimeAsync(10000);
+      await kla;
+      expect(fetchMock.mock.calls.length).toBeGreaterThan(callsAfterTrip);
+
+      // After the cooldown the tenant is tried again.
+      const before = fetchMock.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(61_000);
+      const again = extractJD(other, { guard: async () => {} }).catch((e) => e);
+      await vi.advanceTimersByTimeAsync(20000);
+      await again;
+      expect(fetchMock.mock.calls.length).toBeGreaterThan(before);
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    });
+
+    it('honors Retry-After (capped) when backing off', async () => {
+      vi.useFakeTimers();
+      const fetchMock = vi.fn()
+        .mockResolvedValueOnce(new Response('x', { status: 429, headers: { 'Retry-After': '1' } }))
+        .mockResolvedValueOnce(new Response(body(longDesc), { status: 200 }));
+      vi.stubGlobal('fetch', fetchMock);
+      const p = extractJD(URL_, { guard: async () => {} });
+      await vi.advanceTimersByTimeAsync(900);
+      expect(fetchMock).toHaveBeenCalledTimes(1); // still waiting out the 1s
+      await vi.advanceTimersByTimeAsync(300);
+      const r = await p;
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(r.text).toContain('Summer 2027');
+    });
+
+    it('returns empty text when the posting has no description', async () => {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{"jobPostingInfo":{}}', { status: 200 })));
+      const r = await extractJD(URL_, { guard: async () => {} });
+      vi.unstubAllGlobals();
+      expect(r.text).toBe('');
     });
   });
 });

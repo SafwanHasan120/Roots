@@ -5,11 +5,15 @@ const send = vi.fn();
 vi.mock('../ddb.js', () => ({ doc: { send: (...a: unknown[]) => send(...a) }, TABLE: 'tbl' }));
 
 const extractJD = vi.fn();
-vi.mock('@app/jdExtractor', () => ({ extractJD: (...a: unknown[]) => extractJD(...a) }));
+vi.mock('@app/jdExtractor', async () => {
+  const actual = await vi.importActual<typeof import('@app/jdExtractor')>('@app/jdExtractor');
+  return { ThrottledError: actual.ThrottledError, extractJD: (...a: unknown[]) => extractJD(...a) };
+});
 vi.mock('@app/urlGuard', () => ({ assertSafeUrl: vi.fn() }));
 
-const { needsTermCheck, RECHECK_AFTER_MS } = await import('../termEnrich.js');
-const { processRecord, handler } = await import('../termWorker.js');
+const { needsTermCheck, RECHECK_AFTER_MS, THROTTLE_RECHECK_MS } = await import('../termEnrich.js');
+const { ThrottledError } = await import('@app/jdExtractor');
+const { processRecord, handler, HOST_SPACING_MS } = await import('../termWorker.js');
 
 const NOW = Date.UTC(2026, 11, 1);
 
@@ -76,9 +80,44 @@ describe('termWorker', () => {
     expect((await processRecord(msg, NOW)).status).toBe('skipped');
   });
 
+  it('treats a throttled fetch as retryable soon, not as a dead page', async () => {
+    send.mockResolvedValueOnce({ Item: { appUrl: msg.appUrl } }).mockResolvedValueOnce({});
+    extractJD.mockRejectedValue(new ThrottledError('HTTP 429'));
+    const out = await processRecord(msg, NOW);
+    expect(out).toMatchObject({ status: 'throttled', host: 'jobs.example.com' });
+
+    const stamped = send.mock.calls[1][0].input.ExpressionAttributeValues[':now'];
+    // needsTermCheck re-selects it once THROTTLE_RECHECK_MS has passed, not 14 days.
+    const item = { termCheckedAt: stamped };
+    expect(needsTermCheck(item, NOW + THROTTLE_RECHECK_MS - 1000)).toBe(false);
+    expect(needsTermCheck(item, NOW + THROTTLE_RECHECK_MS + 1000)).toBe(true);
+    expect(THROTTLE_RECHECK_MS).toBeLessThan(RECHECK_AFTER_MS);
+  });
+
+  it('spaces requests to the same host within a batch', async () => {
+    vi.useFakeTimers();
+    send.mockResolvedValue({}); // rows gone -> skipped, still counts as a hit
+    const rec = (n: number, url: string) => ({ messageId: `m${n}`, body: JSON.stringify({ id: `i${n}`, appUrl: url }) });
+    const p = handler({ Records: [rec(1, 'https://a.example.com/1'), rec(2, 'https://a.example.com/2'), rec(3, 'https://b.example.com/1')] } as SQSEvent);
+    await vi.advanceTimersByTimeAsync(HOST_SPACING_MS - 500);
+    expect(send).toHaveBeenCalledTimes(1); // second a.example.com record still waiting
+    await vi.advanceTimersByTimeAsync(1000);
+    await p;
+    expect(send).toHaveBeenCalledTimes(3);
+    vi.useRealTimers();
+  });
+
+  it('reports only the failing record as a batch failure', async () => {
+    send.mockRejectedValueOnce(new Error('ddb down')).mockResolvedValue({});
+    const rec = (n: number, url: string) => ({ messageId: `m${n}`, body: JSON.stringify({ id: `i${n}`, appUrl: url }) });
+    const res = await handler({ Records: [rec(1, 'https://a.example.com/1'), rec(2, 'https://b.example.com/1')] } as SQSEvent);
+    expect(res.batchItemFailures).toEqual([{ itemIdentifier: 'm1' }]);
+  });
+
   it('handler processes each record', async () => {
     send.mockResolvedValueOnce({}).mockResolvedValueOnce({});
-    await handler({ Records: [{ body: JSON.stringify(msg) }] } as SQSEvent);
+    const res = await handler({ Records: [{ messageId: 'm', body: JSON.stringify(msg) }] } as SQSEvent);
     expect(send).toHaveBeenCalledTimes(1);
+    expect(res.batchItemFailures).toEqual([]);
   });
 });

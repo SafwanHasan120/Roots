@@ -18,6 +18,8 @@ const CANDIDATE_LIMIT = Number(process.env.TERM_CANDIDATE_LIMIT ?? 300);
 const ENQUEUE_LIMIT = Number(process.env.TERM_ENQUEUE_LIMIT ?? 100);
 /** A listing that yielded nothing is retried after this long (job pages change). */
 export const RECHECK_AFTER_MS = 14 * 24 * 60 * 60 * 1000;
+/** A throttled lookup (HTTP 429) is retried after this, not after RECHECK_AFTER_MS. */
+export const THROTTLE_RECHECK_MS = 24 * 60 * 60 * 1000;
 
 export interface TermJob {
   id: string;
